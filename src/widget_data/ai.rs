@@ -9,12 +9,12 @@ use crate::{
 use serde_json::Value;
 
 /// Fetches AI widget data using local `ai-usage.json` overrides first, then
-/// `ai_usage::fetch`. Never fabricates sample numbers when unavailable.
-pub fn fetch(widget: Widget) -> DataResult {
+/// `ai_usage::fetch_with_providers`. Never fabricates sample numbers when unavailable.
+pub fn fetch_with_providers(widget: Widget, providers: &[ai_usage::AiProvider]) -> DataResult {
     if let Some(data) = local_override(widget) {
         return Ok(data);
     }
-    let mut reports = ai_usage::fetch(&[widget]);
+    let mut reports = ai_usage::fetch_with_providers(&[widget], providers);
     match reports.remove(&widget) {
         Some(Ok(rows)) if !rows.is_empty() => Ok(WidgetData::rows(rows)),
         Some(Err(message)) => Err(message),

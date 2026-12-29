@@ -147,7 +147,7 @@ fn draw_ai_badge(tile: &mut Content<'_>, icon: Icon, x: i32, y: i32, size: i32, 
     }
 }
 
-/// 1. AI Limits: two stacked rows with mini per-provider icons, bars, reset times, and bold %.
+/// 1. AI Limits: up to three stacked rows with mini per-provider icons, bars, reset times, and values.
 fn draw_ai_limits(tile: &mut Content<'_>, view: &WidgetView, rect: [i32; 4], compact: bool) {
     let [l, t, r, b] = rect;
     let rows = view
@@ -165,63 +165,122 @@ fn draw_ai_limits(tile: &mut Content<'_>, view: &WidgetView, rect: [i32; 4], com
             tile.detail("AI", [x0 + 4, y0 + 40, x1 - 4, y1 - 6], 11);
             return;
         }
-        for (i, row) in rows.iter().take(2).enumerate() {
-            let y = y0 + 9 + i as i32 * 27;
-            let (icon, color) = mini_ai_brand(&row.label);
-            draw_ai_badge(tile, icon, x0 + 6, y, 16, color);
-            tile.right_text(&row.value, [x0 + 24, y - 1, x1 - 5, y + 17], 11);
-            if let Some(pct) = row.percent {
-                tile.bar(x0 + 6, y + 19, x1 - x0 - 12, 3, pct, GREEN);
+        let count = rows.len().min(3);
+        if count == 3 {
+            for (i, row) in rows.iter().take(3).enumerate() {
+                let y = y0 + 6 + i as i32 * 19;
+                let (icon, color) = mini_ai_brand(&row.label);
+                draw_ai_badge(tile, icon, x0 + 6, y, 14, color);
+                tile.right_text(&row.value, [x0 + 22, y - 1, x1 - 5, y + 14], 10);
+                if let Some(pct) = row.percent {
+                    tile.bar(x0 + 6, y + 15, x1 - x0 - 12, 2, pct, GREEN);
+                }
+            }
+        } else {
+            let start_y = if count == 1 {
+                (y0 + y1) / 2 - 12
+            } else {
+                y0 + 9
+            };
+            for (i, row) in rows.iter().take(2).enumerate() {
+                let y = start_y + i as i32 * 27;
+                let (icon, color) = mini_ai_brand(&row.label);
+                draw_ai_badge(tile, icon, x0 + 6, y, 16, color);
+                tile.right_text(&row.value, [x0 + 24, y - 1, x1 - 5, y + 17], 11);
+                if let Some(pct) = row.percent {
+                    tile.bar(x0 + 6, y + 19, x1 - x0 - 12, 3, pct, GREEN);
+                }
             }
         }
         return;
     }
 
     if rows.is_empty() {
-        draw_ai_badge(tile, Icon::Claude, l + 14, t + 14, 20, CLAUDE_TERRA);
-        draw_ai_badge(tile, Icon::OpenAi, l + 14, t + 42, 20, [250, 251, 253]);
-        tile.name("AI Limits", [l + 44, t + 12, r - 12, t + 34], 14);
+        draw_ai_badge(tile, Icon::Claude, l + 14, t + 11, 16, CLAUDE_TERRA);
+        draw_ai_badge(tile, Icon::OpenAi, l + 14, t + 30, 16, [250, 251, 253]);
+        draw_ai_badge(tile, Icon::Gemini, l + 14, t + 49, 16, [250, 251, 253]);
+        tile.name("AI Limits", [l + 40, t + 12, r - 12, t + 34], 14);
         let msg = match &view.usage {
             Some(Err(err)) => err.as_str(),
-            _ => "Connect Claude or Codex",
+            _ => "Connect Claude, Codex, or Gemini",
         };
         tile.draw
-            .left_caption(msg, [l + 44, t + 38, r - 12, b - 10], 11, tile.muted, false);
+            .left_caption(msg, [l + 40, t + 36, r - 12, b - 10], 11, tile.muted, false);
         return;
     }
 
-    let count = rows.len().min(2) as i32;
-    let row_h = 28;
+    let count = rows.len().min(3) as i32;
+    let row_h = if count == 3 { 22 } else { 28 };
+    let badge_sz = if count == 3 { 16 } else { 20 };
+    let text_sz = if count == 3 { 11 } else { 12 };
+    let bar_h = if count == 3 { 4 } else { 5 };
     let start_y = t + ((b - t) - count * row_h) / 2;
     let w = r - l;
-    for (i, row) in rows.iter().take(2).enumerate() {
+    let label_l = l + 12 + badge_sz + 6;
+    for (i, row) in rows.iter().take(3).enumerate() {
         let y = start_y + i as i32 * row_h;
         let (icon, color) = mini_ai_brand(&row.label);
-        draw_ai_badge(tile, icon, l + 12, y + 4, 20, color);
-        let label_l = l + 38;
-        let val_w = 38;
-        let det_w = if w >= 240 && !row.detail.is_empty() {
-            52
-        } else {
-            0
-        };
-        let label_w = if w >= 240 { 62 } else { 52 };
-        let bar_l = label_l + label_w + 4;
-        let bar_r = r - 12 - val_w - det_w - if det_w > 0 { 6 } else { 4 };
-        tile.name(&row.label, [label_l, y + 4, label_l + label_w, y + 24], 12);
-        if let Some(pct) = row.percent
-            && bar_r - bar_l >= 20
-        {
-            tile.bar(bar_l, y + 12, bar_r - bar_l, 5, pct, GREEN);
-        }
-        if det_w > 0 {
-            tile.right_detail(
-                &row.detail,
-                [bar_r + 2, y + 4, r - 12 - val_w - 4, y + 24],
-                10,
+        draw_ai_badge(
+            tile,
+            icon,
+            l + 12,
+            y + (row_h - badge_sz) / 2,
+            badge_sz,
+            color,
+        );
+        let row_t = y + 2;
+        let row_b = y + row_h - 2;
+        if let Some(pct) = row.percent {
+            let val_w = 38;
+            let det_w = if w >= 240 && !row.detail.is_empty() {
+                52
+            } else {
+                0
+            };
+            let label_w = if w >= 240 { 64 } else { 52 };
+            let bar_l = label_l + label_w + 4;
+            let bar_r = r - 12 - val_w - det_w - if det_w > 0 { 6 } else { 4 };
+            tile.name(
+                &row.label,
+                [label_l, row_t, label_l + label_w, row_b],
+                text_sz,
             );
+            if bar_r - bar_l >= 20 {
+                tile.bar(
+                    bar_l,
+                    y + (row_h - bar_h) / 2,
+                    bar_r - bar_l,
+                    bar_h,
+                    pct,
+                    GREEN,
+                );
+            }
+            if det_w > 0 {
+                tile.right_detail(
+                    &row.detail,
+                    [bar_r + 2, row_t, r - 12 - val_w - 4, row_b],
+                    if count == 3 { 9 } else { 10 },
+                );
+            }
+            tile.right_text(&row.value, [r - 12 - val_w, row_t, r - 12, row_b], text_sz);
+        } else {
+            let val_w = 50.min((r - 12 - label_l) * 36 / 100);
+            let det_w = if w >= 240 && !row.detail.is_empty() {
+                60
+            } else {
+                0
+            };
+            let label_r = (r - 12 - val_w - det_w - 6).max(label_l + 48);
+            tile.name(&row.label, [label_l, row_t, label_r, row_b], text_sz);
+            if det_w > 0 {
+                tile.right_detail(
+                    &row.detail,
+                    [label_r + 2, row_t, r - 12 - val_w - 4, row_b],
+                    if count == 3 { 9 } else { 10 },
+                );
+            }
+            tile.right_text(&row.value, [r - 12 - val_w, row_t, r - 12, row_b], text_sz);
         }
-        tile.right_text(&row.value, [r - 12 - val_w, y + 4, r - 12, y + 24], 12);
     }
 }
 

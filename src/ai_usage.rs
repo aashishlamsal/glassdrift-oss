@@ -1,5 +1,5 @@
 use crate::{net, social, widget_icons::Icon, widgets::Widget};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
@@ -74,7 +74,122 @@ pub fn dashboard(widget: Widget) -> Option<&'static str> {
     })
 }
 
-pub fn fetch(widgets: &[Widget]) -> BTreeMap<Widget, Report> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AiProvider {
+    Claude,
+    Codex,
+    Gemini,
+}
+
+impl AiProvider {
+    pub const ALL: [Self; 3] = [Self::Claude, Self::Codex, Self::Gemini];
+    pub const DEFAULT: [Self; 3] = Self::ALL;
+
+    pub fn widget(self) -> Widget {
+        match self {
+            Self::Claude => Widget::ClaudePlanUsage,
+            Self::Codex => Widget::CodexUsage,
+            Self::Gemini => Widget::GeminiUsage,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude",
+            Self::Codex => "Codex",
+            Self::Gemini => "Gemini",
+        }
+    }
+
+    pub fn menu_label(self) -> &'static str {
+        match self {
+            Self::Claude => "Show Claude",
+            Self::Codex => "Show Codex",
+            Self::Gemini => "Show Gemini",
+        }
+    }
+
+    pub fn dashboard(self) -> &'static str {
+        match self {
+            Self::Claude => "https://claude.ai/settings/usage",
+            Self::Codex => "https://chatgpt.com/codex/settings/usage",
+            Self::Gemini => "https://aistudio.google.com/usage",
+        }
+    }
+
+    fn setup_hint(self) -> &'static str {
+        match self {
+            Self::Claude => "connect Claude Code",
+            Self::Codex => "run a Codex turn",
+            Self::Gemini => "use Gemini CLI",
+        }
+    }
+}
+
+pub fn normalize_providers(providers: &[AiProvider]) -> Vec<AiProvider> {
+    let mut out = Vec::with_capacity(AiProvider::ALL.len());
+    for &provider in providers {
+        if !out.contains(&provider) {
+            out.push(provider);
+        }
+    }
+    if out.is_empty() {
+        out.extend_from_slice(&AiProvider::DEFAULT);
+    }
+    out
+}
+
+pub fn ai_limits_dashboard(providers: &[AiProvider]) -> &'static str {
+    normalize_providers(providers)[0].dashboard()
+}
+
+fn unavailable_message(providers: &[AiProvider]) -> String {
+    let hints: Vec<_> = providers
+        .iter()
+        .map(|provider| provider.setup_hint())
+        .collect();
+    let joined = match hints.as_slice() {
+        [] => return "Connect Claude Code, run a Codex turn, or use Gemini CLI.".into(),
+        [only] => (*only).to_owned(),
+        [first, second] => format!("{first} or {second}"),
+        [rest @ .., last] => format!("{}, or {last}", rest.join(", ")),
+    };
+    let mut chars = joined.chars();
+    match chars.next() {
+        Some(first) => format!("{}{}.", first.to_uppercase(), chars.as_str()),
+        None => "No AI usage sources selected.".into(),
+    }
+}
+
+fn compose_ai_limits<F>(providers: &[AiProvider], mut fetch_source: F) -> Report
+where
+    F: FnMut(Widget) -> Option<Metric>,
+{
+    let active = normalize_providers(providers);
+    let rows: Vec<_> = active
+        .iter()
+        .copied()
+        .filter_map(|provider| {
+            let mut row = fetch_source(provider.widget())?;
+            let name = provider.label();
+            if !row
+                .label
+                .to_ascii_lowercase()
+                .contains(&name.to_ascii_lowercase())
+            {
+                row.label = format!("{name} {}", row.label);
+            }
+            Some(row)
+        })
+        .collect();
+    available(rows, &unavailable_message(&active))
+}
+
+pub fn fetch_with_providers(
+    widgets: &[Widget],
+    providers: &[AiProvider],
+) -> BTreeMap<Widget, Report> {
     use Widget::*;
     let data = local_file("ai-usage.json").and_then(|path| read_json(&path));
     let overrides = |widget: Widget| parse_overrides(data.as_ref()?, widget);
@@ -84,21 +199,15 @@ pub fn fetch(widgets: &[Widget]) -> BTreeMap<Widget, Report> {
         let report = if let Some(rows) = overrides(widget) {
             Ok(rows)
         } else if widget == AiLimits {
-            let rows: Vec<_> = [(ClaudePlanUsage, "Claude"), (CodexUsage, "Codex")]
-                .into_iter()
-                .filter_map(|(source, name)| {
-                    let row = reports
-                        .entry(source)
-                        .or_insert_with(|| overrides(source).map_or_else(|| native(source), Ok))
-                        .as_ref()
-                        .ok()?
-                        .first()?;
-                    let mut row = row.clone();
-                    row.label = format!("{name} {}", row.label);
-                    Some(row)
-                })
-                .collect();
-            available(rows, "Connect Claude Code or run a Codex turn.")
+            compose_ai_limits(providers, |source| {
+                reports
+                    .entry(source)
+                    .or_insert_with(|| overrides(source).map_or_else(|| native(source), Ok))
+                    .as_ref()
+                    .ok()?
+                    .first()
+                    .cloned()
+            })
         } else {
             let source = match widget {
                 ClaudeUsage => ClaudePlanUsage,
@@ -864,6 +973,86 @@ mod tests {
             parse_overrides(&json!({ Widget::CodexUsage.uri(): [] }), Widget::CodexUsage).is_none()
         );
         assert!(parse_overrides(&json!({}), Widget::CodexUsage).is_none());
+    }
+
+    #[test]
+    fn ai_limits_supports_multiple_providers_and_filtering() {
+        assert_eq!(normalize_providers(&[]), AiProvider::DEFAULT.to_vec());
+        assert_eq!(
+            normalize_providers(&[AiProvider::Gemini, AiProvider::Claude, AiProvider::Gemini]),
+            vec![AiProvider::Gemini, AiProvider::Claude]
+        );
+
+        assert_eq!(
+            ai_limits_dashboard(&[AiProvider::Gemini]),
+            "https://aistudio.google.com/usage"
+        );
+        assert_eq!(
+            ai_limits_dashboard(&[AiProvider::Claude]),
+            "https://claude.ai/settings/usage"
+        );
+        assert_eq!(
+            ai_limits_dashboard(&[AiProvider::Codex]),
+            "https://chatgpt.com/codex/settings/usage"
+        );
+        assert_eq!(ai_limits_dashboard(&[]), "https://claude.ai/settings/usage");
+
+        let all = compose_ai_limits(&AiProvider::DEFAULT, |widget| match widget {
+            Widget::ClaudePlanUsage => {
+                Some(Metric::with_percent("5h used", "30%".into(), "2h", 30))
+            }
+            Widget::CodexUsage => Some(Metric::with_percent("5h used", "45%".into(), "1h", 45)),
+            Widget::GeminiUsage => Some(Metric::new("CLI tokens", "1.5K".into(), "Latest session")),
+            _ => None,
+        })
+        .unwrap();
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[0].label, "Claude 5h used");
+        assert_eq!(all[1].label, "Codex 5h used");
+        assert_eq!(all[2].label, "Gemini CLI tokens");
+        assert_eq!(all[2].percent, None);
+
+        let filtered =
+            compose_ai_limits(
+                &[AiProvider::Claude, AiProvider::Gemini],
+                |widget| match widget {
+                    Widget::ClaudePlanUsage => {
+                        Some(Metric::with_percent("Claude 5h", "12%".into(), "4h", 12))
+                    }
+                    Widget::CodexUsage => {
+                        Some(Metric::with_percent("5h used", "90%".into(), "1h", 90))
+                    }
+                    Widget::GeminiUsage => {
+                        Some(Metric::new("CLI tokens", "2K".into(), "Latest session"))
+                    }
+                    _ => None,
+                },
+            )
+            .unwrap();
+        assert_eq!(filtered.len(), 2);
+        assert_eq!(filtered[0].label, "Claude 5h");
+        assert_eq!(filtered[1].label, "Gemini CLI tokens");
+
+        let partial = compose_ai_limits(&AiProvider::DEFAULT, |widget| match widget {
+            Widget::GeminiUsage => Some(Metric::new("CLI tokens", "500".into(), "Latest session")),
+            _ => None,
+        })
+        .unwrap();
+        assert_eq!(partial.len(), 1);
+        assert_eq!(partial[0].label, "Gemini CLI tokens");
+
+        assert_eq!(
+            compose_ai_limits(&[AiProvider::Gemini], |_| None).unwrap_err(),
+            "Use Gemini CLI."
+        );
+        assert_eq!(
+            compose_ai_limits(&[AiProvider::Claude, AiProvider::Codex], |_| None).unwrap_err(),
+            "Connect Claude Code or run a Codex turn."
+        );
+        assert_eq!(
+            compose_ai_limits(&AiProvider::DEFAULT, |_| None).unwrap_err(),
+            "Connect Claude Code, run a Codex turn, or use Gemini CLI."
+        );
     }
 
     #[test]

@@ -4684,8 +4684,20 @@ impl Ui {
 
     fn widget_menu(&self, widget: Widget, point: POINT) {
         const FIRST_SIZE: usize = 10;
+        const FIRST_AI_PROVIDER: usize = 30;
         let mut choices = Vec::new();
         match widget {
+            Widget::AiLimits => {
+                let enabled = self.settings.borrow().ai_limits_providers();
+                for (i, provider) in crate::ai_usage::AiProvider::ALL.into_iter().enumerate() {
+                    choices.push((
+                        FIRST_AI_PROVIDER + i,
+                        provider.menu_label(),
+                        enabled.contains(&provider),
+                    ));
+                }
+                choices.push((0, "", false));
+            }
             Widget::SystemMonitor => choices.push((1, "Show resource details", false)),
             Widget::Clock => choices.push((1, "Windows date and time settings", false)),
             Widget::Stopwatch => {
@@ -4826,6 +4838,21 @@ impl Ui {
             self.save();
             self.rebuild_dock();
         }
+        if let Some(provider) = choice
+            .checked_sub(FIRST_AI_PROVIDER)
+            .and_then(|index| crate::ai_usage::AiProvider::ALL.get(index))
+            && self
+                .settings
+                .borrow_mut()
+                .toggle_ai_limits_provider(*provider)
+        {
+            self.save();
+            self.remote_attempts.borrow_mut().remove(&Widget::AiLimits);
+            self.request_widget_data(true);
+            self.update_studio();
+            self.render_soon();
+            return;
+        }
         match choice {
             1 => self.activate_widget(widget),
             2 => match widget {
@@ -4875,7 +4902,14 @@ impl Ui {
             8 => self.open_social_profile(widget),
             9 => self.set_social_count(widget),
             20 => {
-                if let Some(url) = crate::ai_usage::dashboard(widget) {
+                let url = if widget == Widget::AiLimits {
+                    Some(crate::ai_usage::ai_limits_dashboard(
+                        &self.settings.borrow().ai_limits_providers(),
+                    ))
+                } else {
+                    crate::ai_usage::dashboard(widget)
+                };
+                if let Some(url) = url {
                     self.launch(apps::action(widget.name(), url));
                 }
             }
@@ -5294,6 +5328,7 @@ impl Ui {
             // no saved handle or manual count to pass along.
             tiktok_handle: None,
             tiktok_manual_count: None,
+            ai_limits_providers: settings.ai_limits_providers(),
             ..Default::default()
         }
     }

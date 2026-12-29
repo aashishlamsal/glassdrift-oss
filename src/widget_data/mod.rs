@@ -134,6 +134,7 @@ pub struct RemoteContext {
     pub currency_targets: Vec<String>,
     pub tiktok_handle: Option<String>,
     pub tiktok_manual_count: Option<u64>,
+    pub ai_limits_providers: Vec<crate::ai_usage::AiProvider>,
 }
 
 impl Default for RemoteContext {
@@ -146,6 +147,7 @@ impl Default for RemoteContext {
             currency_targets: vec!["EUR".into(), "GBP".into(), "JPY".into()],
             tiktok_handle: None,
             tiktok_manual_count: None,
+            ai_limits_providers: crate::ai_usage::AiProvider::DEFAULT.to_vec(),
         }
     }
 }
@@ -472,7 +474,7 @@ pub fn fetch_remote(widget: Widget, ctx: &RemoteContext) -> DataResult {
         ));
     };
     match group {
-        RemoteGroup::Ai => ai::fetch(widget),
+        RemoteGroup::Ai => ai::fetch_with_providers(widget, &ctx.ai_limits_providers),
         RemoteGroup::Finance => finance::fetch_provider(widget),
         RemoteGroup::Analytics => analytics::fetch_provider(widget),
         RemoteGroup::Developer => developer::fetch_provider(widget),
@@ -518,9 +520,11 @@ pub fn fetch_remote_batch(widgets: &[Widget], ctx: &RemoteContext) -> BTreeMap<W
 
     if ai_batch.len() == 1 {
         let w = ai_batch[0];
-        out.insert(w, ai::fetch(w));
+        out.insert(w, ai::fetch_with_providers(w, &ctx.ai_limits_providers));
     } else if !ai_batch.is_empty() {
-        for (widget, report) in crate::ai_usage::fetch(&ai_batch) {
+        for (widget, report) in
+            crate::ai_usage::fetch_with_providers(&ai_batch, &ctx.ai_limits_providers)
+        {
             let result = match report {
                 Ok(rows) if !rows.is_empty() => Ok(WidgetData::rows(rows)),
                 Err(message) => Err(message),

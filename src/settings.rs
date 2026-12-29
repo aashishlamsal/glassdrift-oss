@@ -42,6 +42,8 @@ pub struct Settings {
     pub pins: Vec<App>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub widget_sizes: BTreeMap<String, WidgetSize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ai_limits_providers: Vec<crate::ai_usage::AiProvider>,
     pub media_visualizer: Visualizer,
     pub media_visualizer_appearance: crate::widgets::VisualizerAppearance,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -110,6 +112,7 @@ impl Default for Settings {
             accent: String::new(),
             pins: crate::apps::default_pins(),
             widget_sizes: BTreeMap::new(),
+            ai_limits_providers: Vec::new(),
             media_visualizer: Visualizer::default(),
             media_visualizer_appearance: Default::default(),
             social_accounts: BTreeMap::new(),
@@ -235,6 +238,29 @@ impl Settings {
         } else {
             self.widget_sizes.insert(widget.uri().into(), size);
         }
+    }
+
+    pub fn ai_limits_providers(&self) -> Vec<crate::ai_usage::AiProvider> {
+        crate::ai_usage::normalize_providers(&self.ai_limits_providers)
+    }
+
+    pub fn toggle_ai_limits_provider(&mut self, provider: crate::ai_usage::AiProvider) -> bool {
+        let mut active = self.ai_limits_providers();
+        if let Some(pos) = active.iter().position(|&item| item == provider) {
+            if active.len() <= 1 {
+                return false;
+            }
+            active.remove(pos);
+        } else {
+            active.push(provider);
+            active.sort();
+        }
+        self.ai_limits_providers = if active == crate::ai_usage::AiProvider::DEFAULT {
+            Vec::new()
+        } else {
+            active
+        };
+        true
     }
 
     pub fn dock_slot_width(&self, app: &App) -> f32 {
@@ -547,5 +573,41 @@ mod tests {
         assert_eq!(loaded.dock_width, Some(100.0));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ai_limits_providers_toggle_and_round_trip() {
+        use crate::ai_usage::AiProvider;
+
+        let mut settings = Settings::default();
+        assert_eq!(settings.ai_limits_providers(), AiProvider::DEFAULT.to_vec());
+
+        let json_default = serde_json::to_string(&settings).unwrap();
+        assert!(!json_default.contains("ai_limits_providers"));
+
+        assert!(settings.toggle_ai_limits_provider(AiProvider::Codex));
+        assert_eq!(
+            settings.ai_limits_providers(),
+            vec![AiProvider::Claude, AiProvider::Gemini]
+        );
+
+        let (dir, path) = temp_settings_path("ai-providers");
+        settings.save(&path).unwrap();
+        let reloaded = Settings::load(&path).unwrap();
+        assert_eq!(
+            reloaded.ai_limits_providers(),
+            vec![AiProvider::Claude, AiProvider::Gemini]
+        );
+        let _ = fs::remove_dir_all(&dir);
+
+        assert!(settings.toggle_ai_limits_provider(AiProvider::Claude));
+        assert_eq!(settings.ai_limits_providers(), vec![AiProvider::Gemini]);
+        assert!(!settings.toggle_ai_limits_provider(AiProvider::Gemini));
+        assert_eq!(settings.ai_limits_providers(), vec![AiProvider::Gemini]);
+
+        assert!(settings.toggle_ai_limits_provider(AiProvider::Codex));
+        assert!(settings.toggle_ai_limits_provider(AiProvider::Claude));
+        assert_eq!(settings.ai_limits_providers(), AiProvider::DEFAULT.to_vec());
+        assert!(settings.ai_limits_providers.is_empty());
     }
 }

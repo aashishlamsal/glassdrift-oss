@@ -264,7 +264,8 @@ pub fn fill(view: &mut WidgetView) {
             view,
             &[
                 ("Claude", "52%", "3h 05m", Some(52)),
-                ("ChatGPT", "27%", "1h 40m", Some(27)),
+                ("Codex", "27%", "1h 40m", Some(27)),
+                ("Gemini", "38%", "9h 20m", Some(38)),
             ],
         ),
         ClaudeUsage => limits(view, &[("Session", "16%", "2h 35m", Some(16))]),
