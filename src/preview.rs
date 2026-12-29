@@ -191,6 +191,17 @@ impl Preview {
                 self.hide();
                 return;
             }
+            let preference = DWMWCP_ROUND;
+            if DwmSetWindowAttribute(
+                self.hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                (&preference as *const DWM_WINDOW_CORNER_PREFERENCE).cast(),
+                4,
+            )
+            .is_err()
+            {
+                crate::theme::apply_round_region(self.hwnd, px(16.0));
+            }
             let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
             let _ = InvalidateRect(Some(self.hwnd), None, false);
         }

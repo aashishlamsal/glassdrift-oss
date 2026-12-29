@@ -316,6 +316,13 @@ impl TrayFlyout {
                     }
                     let pixels = snapshot
                         .and_then(|item| decode_png(&item.png))
+                        .or_else(|| {
+                            app.as_ref()
+                                .and_then(|app| crate::icons::load(app, ICON_EDGE as i32, None))
+                                .and_then(|icon| {
+                                    center_icon_pixels(&icon.pixels, icon.width, icon.height)
+                                })
+                        })
                         .unwrap_or_else(|| fallback_pixels(&name));
                     icons.push(TrayIcon {
                         name,
@@ -349,7 +356,12 @@ impl TrayFlyout {
                 continue;
             }
             let name = app.name.clone();
-            let pixels = decode_png(&item.png).unwrap_or_else(|| fallback_pixels(&name));
+            let pixels = decode_png(&item.png)
+                .or_else(|| {
+                    crate::icons::load(&app, ICON_EDGE as i32, None)
+                        .and_then(|icon| center_icon_pixels(&icon.pixels, icon.width, icon.height))
+                })
+                .unwrap_or_else(|| fallback_pixels(&name));
             icons.push(TrayIcon {
                 pixels,
                 native: None,
@@ -737,7 +749,7 @@ fn invoke_tray_button(hwnd: HWND, button_index: usize, expected_name: &str) -> b
 }
 
 fn tray_snapshots() -> Vec<TraySnapshot> {
-    unsafe {
+    let snapshots = unsafe {
         let mut root = HKEY::default();
         if RegOpenKeyExW(
             HKEY_CURRENT_USER,
@@ -748,41 +760,238 @@ fn tray_snapshots() -> Vec<TraySnapshot> {
         )
         .0 != 0
         {
-            return Vec::new();
-        }
-        let mut result = Vec::new();
-        for index in 0..1024u32 {
-            let mut name = [0u16; 256];
-            let mut length = name.len() as u32;
-            if RegEnumKeyExW(
-                root,
-                index,
-                Some(windows::core::PWSTR(name.as_mut_ptr())),
-                &mut length,
-                None,
-                None,
-                None,
-                None,
-            )
-            .0 != 0
-            {
-                break;
+            Vec::new()
+        } else {
+            let mut result = Vec::new();
+            for index in 0..1024u32 {
+                let mut name = [0u16; 256];
+                let mut length = name.len() as u32;
+                if RegEnumKeyExW(
+                    root,
+                    index,
+                    Some(windows::core::PWSTR(name.as_mut_ptr())),
+                    &mut length,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .0 != 0
+                {
+                    break;
+                }
+                let key = windows::core::PCWSTR(name.as_ptr());
+                let tooltip = registry_string(root, key, w!("InitialTooltip")).unwrap_or_default();
+                let executable =
+                    registry_string(root, key, w!("ExecutablePath")).unwrap_or_default();
+                let Some(png) = registry_binary(root, key, w!("IconSnapshot")) else {
+                    continue;
+                };
+                result.push(TraySnapshot {
+                    tooltip,
+                    executable,
+                    png,
+                    promoted: registry_promoted(root, key),
+                });
             }
-            let key = windows::core::PCWSTR(name.as_ptr());
-            let tooltip = registry_string(root, key, w!("InitialTooltip")).unwrap_or_default();
-            let executable = registry_string(root, key, w!("ExecutablePath")).unwrap_or_default();
-            let Some(png) = registry_binary(root, key, w!("IconSnapshot")) else {
+            let _ = RegCloseKey(root);
+            result
+        }
+    };
+    if !snapshots.is_empty() {
+        return snapshots;
+    }
+    legacy_toolbar_snapshots()
+}
+
+/// Windows 10 (and Windows 11 21H2) fallback: reads tray icons from Explorer's
+/// `ToolbarWindow32` notification toolbars because `Control Panel\NotifyIconSettings`
+/// does not exist prior to Windows 11 22H2.
+fn legacy_toolbar_snapshots() -> Vec<TraySnapshot> {
+    let mut results = Vec::new();
+    if let Some(tray) = unsafe { FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()).ok() }
+        && let Some(notify) =
+            unsafe { FindWindowExW(Some(tray), None, w!("TrayNotifyWnd"), PCWSTR::null()).ok() }
+        && let Some(pager) =
+            unsafe { FindWindowExW(Some(notify), None, w!("SysPager"), PCWSTR::null()).ok() }
+        && let Some(toolbar) =
+            unsafe { FindWindowExW(Some(pager), None, w!("ToolbarWindow32"), PCWSTR::null()).ok() }
+    {
+        read_toolbar_snapshots(toolbar, true, &mut results);
+    }
+    if let Some(overflow) =
+        unsafe { FindWindowW(w!("NotifyIconOverflowWindow"), PCWSTR::null()).ok() }
+        && let Some(toolbar) = unsafe {
+            FindWindowExW(Some(overflow), None, w!("ToolbarWindow32"), PCWSTR::null()).ok()
+        }
+    {
+        read_toolbar_snapshots(toolbar, false, &mut results);
+    }
+    results
+}
+
+fn read_toolbar_snapshots(toolbar: HWND, promoted: bool, out: &mut Vec<TraySnapshot>) {
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
+    use windows::Win32::System::Memory::{
+        MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAllocEx, VirtualFreeEx,
+    };
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_VM_OPERATION, PROCESS_VM_READ};
+
+    const TB_GETBUTTON: u32 = 0x0417;
+    const TB_BUTTONCOUNT: u32 = 0x0418;
+    const TBSTATE_HIDDEN: u8 = 0x08;
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct TbButton64 {
+        i_bitmap: i32,
+        id_command: i32,
+        fs_state: u8,
+        fs_style: u8,
+        b_reserved: [u8; 6],
+        dw_data: usize,
+        i_string: isize,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct TrayData64 {
+        hwnd: u64,
+        u_id: u32,
+        u_callback_message: u32,
+        reserved: [u32; 2],
+        h_icon: u64,
+    }
+
+    struct RemoteGuard {
+        process: HANDLE,
+        address: *mut std::ffi::c_void,
+    }
+    impl Drop for RemoteGuard {
+        fn drop(&mut self) {
+            unsafe {
+                if !self.address.is_null() {
+                    let _ = VirtualFreeEx(self.process, self.address, 0, MEM_RELEASE);
+                }
+                let _ = CloseHandle(self.process);
+            }
+        }
+    }
+
+    unsafe {
+        let count = SendMessageW(toolbar, TB_BUTTONCOUNT, None, None)
+            .0
+            .clamp(0, 256) as usize;
+        if count == 0 {
+            return;
+        }
+        let mut explorer_pid = 0u32;
+        GetWindowThreadProcessId(toolbar, Some(&mut explorer_pid));
+        if explorer_pid == 0 {
+            return;
+        }
+        let Ok(process) = OpenProcess(PROCESS_VM_OPERATION | PROCESS_VM_READ, false, explorer_pid)
+        else {
+            return;
+        };
+        let remote = VirtualAllocEx(
+            process,
+            None,
+            std::mem::size_of::<TbButton64>(),
+            MEM_COMMIT | MEM_RESERVE,
+            PAGE_READWRITE,
+        );
+        if remote.is_null() {
+            let _ = CloseHandle(process);
+            return;
+        }
+        let guard = RemoteGuard {
+            process,
+            address: remote,
+        };
+        for index in 0..count {
+            let ok = SendMessageW(
+                toolbar,
+                TB_GETBUTTON,
+                Some(windows::Win32::Foundation::WPARAM(index)),
+                Some(windows::Win32::Foundation::LPARAM(guard.address as isize)),
+            )
+            .0 != 0;
+            if !ok {
+                continue;
+            }
+            let mut button = TbButton64::default();
+            let mut read = 0usize;
+            if ReadProcessMemory(
+                guard.process,
+                guard.address,
+                (&mut button as *mut TbButton64).cast(),
+                std::mem::size_of::<TbButton64>(),
+                Some(&mut read),
+            )
+            .is_err()
+                || read < std::mem::size_of::<TbButton64>()
+                || (button.fs_state & TBSTATE_HIDDEN) != 0
+                || button.dw_data == 0
+            {
+                continue;
+            }
+            let mut data = TrayData64::default();
+            read = 0;
+            if ReadProcessMemory(
+                guard.process,
+                button.dw_data as *const std::ffi::c_void,
+                (&mut data as *mut TrayData64).cast(),
+                std::mem::size_of::<TrayData64>(),
+                Some(&mut read),
+            )
+            .is_err()
+                || read < std::mem::size_of::<TrayData64>()
+                || data.hwnd == 0
+            {
+                continue;
+            }
+            let mut owner_pid = 0u32;
+            GetWindowThreadProcessId(HWND(data.hwnd as *mut _), Some(&mut owner_pid));
+            let Some(executable) = (owner_pid != 0)
+                .then(|| apps::process_identity(owner_pid).1)
+                .flatten()
+            else {
                 continue;
             };
-            result.push(TraySnapshot {
+            let tooltip = if (button.i_string as usize) > 0x10000 {
+                let mut text = [0u16; 256];
+                let mut text_read = 0usize;
+                if ReadProcessMemory(
+                    guard.process,
+                    button.i_string as *const std::ffi::c_void,
+                    text.as_mut_ptr().cast(),
+                    text.len() * 2,
+                    Some(&mut text_read),
+                )
+                .is_ok()
+                    && text_read >= 2
+                {
+                    let units = (text_read / 2).min(text.len());
+                    let end = text[..units]
+                        .iter()
+                        .position(|&ch| ch == 0)
+                        .unwrap_or(units);
+                    String::from_utf16_lossy(&text[..end])
+                } else {
+                    String::new()
+                }
+            } else {
+                String::new()
+            };
+            out.push(TraySnapshot {
                 tooltip,
                 executable,
-                png,
-                promoted: registry_promoted(root, key),
+                png: Vec::new(),
+                promoted,
             });
         }
-        let _ = RegCloseKey(root);
-        result
     }
 }
 

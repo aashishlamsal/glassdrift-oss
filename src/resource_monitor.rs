@@ -1048,22 +1048,7 @@ impl Surface {
         let units = wide(glyph);
         let mut rect = self.rect(bounds);
         unsafe {
-            let font = CreateFontW(
-                -self.px(size),
-                0,
-                0,
-                0,
-                400,
-                0,
-                0,
-                0,
-                DEFAULT_CHARSET,
-                OUT_DEFAULT_PRECIS,
-                CLIP_DEFAULT_PRECIS,
-                ANTIALIASED_QUALITY,
-                0,
-                w!("Segoe Fluent Icons"),
-            );
+            let font = theme::icon_font(-self.px(size));
             let old = SelectObject(self.dc, font.into());
             SetBkMode(self.dc, TRANSPARENT);
             SetTextColor(self.dc, color);

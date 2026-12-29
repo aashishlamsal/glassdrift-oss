@@ -810,6 +810,17 @@ impl Calendar {
                 SWP_NOZORDER | SWP_NOACTIVATE,
             );
             if changed {
+                let corners = DWMWCP_ROUND;
+                if DwmSetWindowAttribute(
+                    self.hwnd,
+                    DWMWA_WINDOW_CORNER_PREFERENCE,
+                    (&corners as *const DWM_WINDOW_CORNER_PREFERENCE).cast(),
+                    std::mem::size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32,
+                )
+                .is_err()
+                {
+                    crate::theme::apply_round_region(self.hwnd, 20);
+                }
                 for &(child, [x, y, w, h]) in &self.controls {
                     let _ = SetWindowPos(
                         child,

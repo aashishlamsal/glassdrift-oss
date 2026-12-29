@@ -1297,24 +1297,7 @@ impl<'a> Page<'a> {
             *font
         } else {
             let font = if key.2 {
-                unsafe {
-                    CreateFontW(
-                        height,
-                        0,
-                        0,
-                        0,
-                        400,
-                        0,
-                        0,
-                        0,
-                        DEFAULT_CHARSET,
-                        OUT_DEFAULT_PRECIS,
-                        CLIP_DEFAULT_PRECIS,
-                        ANTIALIASED_QUALITY,
-                        0,
-                        w!("Segoe Fluent Icons"),
-                    )
-                }
+                theme::icon_font(height)
             } else {
                 theme::font(height, key.1)
             };

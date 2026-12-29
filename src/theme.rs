@@ -352,6 +352,75 @@ pub fn font(height: i32, weight: i32) -> HFONT {
     }
 }
 
+/// Returns `"Segoe Fluent Icons"` when installed (Windows 11) and falls back
+/// to `"Segoe MDL2 Assets"` (built into Windows 10).
+pub fn icon_font_face() -> PCWSTR {
+    static HAS_FLUENT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let has_fluent = *HAS_FLUENT.get_or_init(|| {
+        unsafe extern "system" fn callback(
+            _logfont: *const LOGFONTW,
+            _textmetric: *const TEXTMETRICW,
+            _font_type: u32,
+            lparam: LPARAM,
+        ) -> i32 {
+            unsafe {
+                *(lparam.0 as *mut bool) = true;
+            }
+            0
+        }
+        let mut found = false;
+        let mut query = LOGFONTW {
+            lfCharSet: DEFAULT_CHARSET,
+            ..Default::default()
+        };
+        let face = w!("Segoe Fluent Icons");
+        for (slot, unit) in query.lfFaceName.iter_mut().zip(unsafe { face.as_wide() }) {
+            *slot = *unit;
+        }
+        unsafe {
+            let dc = GetDC(None);
+            if !dc.is_invalid() {
+                let _ = EnumFontFamiliesExW(
+                    dc,
+                    &query,
+                    Some(callback),
+                    LPARAM(std::ptr::from_mut(&mut found) as isize),
+                    0,
+                );
+                let _ = ReleaseDC(None, dc);
+            }
+        }
+        found
+    });
+    if has_fluent {
+        w!("Segoe Fluent Icons")
+    } else {
+        w!("Segoe MDL2 Assets")
+    }
+}
+
+/// Creates a system glyph icon font compatible with both Windows 10 and 11.
+pub fn icon_font(height: i32) -> HFONT {
+    unsafe {
+        CreateFontW(
+            height,
+            0,
+            0,
+            0,
+            400,
+            0,
+            0,
+            0,
+            DEFAULT_CHARSET,
+            OUT_DEFAULT_PRECIS,
+            CLIP_DEFAULT_PRECIS,
+            ANTIALIASED_QUALITY,
+            0,
+            icon_font_face(),
+        )
+    }
+}
+
 /// How much larger than shown text is drawn before being scaled down.
 const FINE: i32 = 4;
 
@@ -741,23 +810,50 @@ pub fn field(dc: HDC, r: RECT, edit: HWND, palette: &Palette, scale: f32) {
     );
 }
 
+/// Applies a rounded `HRGN` fallback for Windows 10 where `DWMWA_WINDOW_CORNER_PREFERENCE`
+/// is unavailable. Caller should only invoke this when the DWM attribute fails.
+pub fn apply_round_region(hwnd: HWND, diameter: i32) {
+    unsafe {
+        let mut rect = RECT::default();
+        if windows::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd, &mut rect).is_err() {
+            return;
+        }
+        let width = rect.right - rect.left;
+        let height = rect.bottom - rect.top;
+        if width <= 0 || height <= 0 {
+            return;
+        }
+        let region = CreateRoundRectRgn(0, 0, width + 1, height + 1, diameter, diameter);
+        if !region.is_invalid() && SetWindowRgn(hwnd, Some(region), true) == 0 {
+            let _ = DeleteObject(region.into());
+        }
+    }
+}
+
 /// Rounds a top-level popup and replaces the square system border.
+/// On Windows 10 (where the DWM corner and border attributes are unsupported),
+/// falls back to a rounded window region.
 pub fn round_window(hwnd: HWND, palette: &Palette) {
     unsafe {
         let corners = DWMWCP_ROUND;
-        let _ = DwmSetWindowAttribute(
+        let rounded = DwmSetWindowAttribute(
             hwnd,
             DWMWA_WINDOW_CORNER_PREFERENCE,
             (&corners as *const windows::Win32::Graphics::Dwm::DWM_WINDOW_CORNER_PREFERENCE).cast(),
             std::mem::size_of_val(&corners) as u32,
-        );
-        let border = palette.edge;
-        let _ = DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_BORDER_COLOR,
-            (&border as *const COLORREF).cast(),
-            std::mem::size_of_val(&border) as u32,
-        );
+        )
+        .is_ok();
+        if rounded {
+            let border = palette.edge;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_BORDER_COLOR,
+                (&border as *const COLORREF).cast(),
+                std::mem::size_of_val(&border) as u32,
+            );
+        } else {
+            apply_round_region(hwnd, 16);
+        }
     }
 }
 

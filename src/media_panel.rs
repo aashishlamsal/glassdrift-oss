@@ -781,22 +781,7 @@ impl MediaPanel {
             }
         };
         let sign = |value: &str, bounds: [i32; 4], size: i32, color: [u8; 3]| unsafe {
-            let font = CreateFontW(
-                -self.px(size),
-                0,
-                0,
-                0,
-                400,
-                0,
-                0,
-                0,
-                DEFAULT_CHARSET,
-                OUT_DEFAULT_PRECIS,
-                CLIP_DEFAULT_PRECIS,
-                ANTIALIASED_QUALITY,
-                0,
-                w!("Segoe Fluent Icons"),
-            );
+            let font = theme::icon_font(-self.px(size));
             let old = SelectObject(dc, font.into());
             caption(dc, value, self.rect(bounds), color, DT_CENTER);
             SelectObject(dc, old);

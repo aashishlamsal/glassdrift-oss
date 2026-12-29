@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/previews/dock-complete-in-motion.gif" width="100%" alt="The GlassDrift dock with app icons and widgets that change between pictures: system monitor, AI limits, music, weather, stocks, to-dos, revenue, visitors, calendar, GitHub, timer, crypto, notes and YouTube, with sample readings"></p>
 <h1 align="center">GlassDrift</h1>
-<p align="center">A liquid-glass dock, widget shelf, quick settings and keyboard launcher for Windows 11.</p>
+<p align="center">A liquid-glass dock, widget shelf, quick settings and keyboard launcher for Windows 10 (2004+) and Windows 11.</p>
 <p align="center">
   <a href="https://github.com/Rajsitaula/glassdrift-oss/releases/latest"><strong>Download for Windows</strong></a>
   · <a href="#what-it-does">What it does</a>
@@ -239,7 +239,7 @@ Clipboard history is optional, stays in memory, is never written to disk, and le
 | middle click on an app | new window |
 | right click | menu |
 
-## Install on Windows 11
+## Install on Windows 10 / 11
 
 Run **Windows x64 Setup** from the [latest release](https://github.com/Rajsitaula/glassdrift-oss/releases/latest), or extract the portable ZIP and open `glassdrift.exe`. Uninstall from **Settings → Apps → Installed apps**. The installer is unsigned, so Windows may warn about it. To update, choose **Check for updates** (right-click the dock, or Settings): it opens the releases page in your browser. GlassDrift does not check by itself.
 

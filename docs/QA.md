@@ -1,6 +1,6 @@
 # Windows release checks
 
-Use a Windows 11 desktop with Explorer running. Close any existing GlassDrift session before the installer check.
+Use a Windows 10 (2004 / build 19041+) or Windows 11 desktop with Explorer running. Close any existing GlassDrift session before the installer check.
 
 On Windows 11 Pro build 26300, v0.1.1 was verified on three physical displays at 100%, 125%, and 150% scaling. The dock and tooltip font sizes were checked in all-display mode, on each scaled display individually, and during a live return to 100%. Live WASAPI capture detected a test tone. The Codex usage reader extracted a current limit from the signed-in session log without displaying account data. Quick Access pinned Calculator, and middle-click launched a real Calculator window.
 

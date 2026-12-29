@@ -41,7 +41,7 @@ const MOST_ITEMS: usize = 100;
 const TODO_LENGTH: usize = 200;
 const NOTE_LENGTH: usize = 500;
 
-/// Segoe Fluent Icons, part of Windows 11.
+/// Segoe Fluent Icons on Windows 11, falling back to Segoe MDL2 Assets on Windows 10.
 mod glyph {
     pub const WIFI: char = '\u{E701}';
     pub const BLUETOOTH: char = '\u{E702}';
@@ -1273,24 +1273,7 @@ impl Painter {
         }
         let height = -self.px(size);
         let font = if icons {
-            unsafe {
-                CreateFontW(
-                    height,
-                    0,
-                    0,
-                    0,
-                    400,
-                    0,
-                    0,
-                    0,
-                    DEFAULT_CHARSET,
-                    OUT_DEFAULT_PRECIS,
-                    CLIP_DEFAULT_PRECIS,
-                    ANTIALIASED_QUALITY,
-                    0,
-                    w!("Segoe Fluent Icons"),
-                )
-            }
+            theme::icon_font(height)
         } else {
             theme::font(height, weight)
         };
