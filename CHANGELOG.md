@@ -1,5 +1,30 @@
 # GlassDrift changelog
 
+## v0.3.5
+
+### Compatibility, icons and AI Limits
+
+- Improved Windows 10 compatibility across themes, tray flyout, previews, launcher, calendar, media player, quick settings and resource monitor.
+- Updated icons for apps and files.
+- Added switchable provider display for AI Limits (Claude, Codex and Gemini).
+
+### Dock, search and widgets
+
+- Raised the dock pin limit from 8 to 20 so you can pin more apps and widgets together.
+- Added a subtle `· Sample` suffix to dock tooltips for widgets showing placeholder readings.
+- Added configurable custom World Clocks (`LABEL=Windows Time Zone`, up to 3) and custom Search Shortcuts (`key=https://...{query}`), editable from Settings Studio under **Backup & Shortcuts**.
+- Expanded web address detection in search to recognize `localhost[:port]` and additional TLDs, reused shared URL encoding, and removed a leftover calculator alias.
+
+### Power-user polish and docs
+
+- Added **Export settings…** and **Import settings…** under **Backup & Shortcuts** (atomically saved, strictly validated on import, and excluding DPAPI-encrypted `credentials.json`).
+- Added configurable global hotkey modes (`Ctrl+Alt`, `Ctrl+Shift` or `Off`) for To-do (`T`) and Notes (`N`).
+- Added **Clear clipboard history** under **Backup & Shortcuts** and `Ctrl+P` pin/unpin support for snippets in `clips:` search (up to 10 pinned items, preserved across history clears).
+- Updated credential storage documentation in `README.md` and `src/credentials.rs` to match the DPAPI-encrypted `%LOCALAPPDATA%\GlassDrift OSS\credentials.json` store.
+- Added a `composition-probe` build check to Windows CI.
+
+[Compare v0.3.3 with v0.3.5](https://github.com/aashishlamsal/glassdrift-oss/compare/v0.3.3...v0.3.5)
+
 ## v0.3.3
 
 ### Launcher
