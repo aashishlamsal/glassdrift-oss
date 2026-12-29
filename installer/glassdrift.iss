@@ -1,5 +1,5 @@
 #ifndef Version
-  #define Version "0.3.3"
+  #define Version "0.3.4"
 #endif
 #ifndef PublishUrl
   #define PublishUrl "https://github.com/Rajsitaula/glassdrift-oss"
