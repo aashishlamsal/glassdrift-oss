@@ -38,6 +38,7 @@ mod theme;
 mod tooltips;
 mod tray;
 mod ui;
+mod ui_tools;
 mod wallpaper;
 mod wallpaper_browser;
 mod web_search;

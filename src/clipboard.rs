@@ -57,7 +57,6 @@ pub fn merge_clips(
 
 /// Toggles `text` in the pinned clipboard snippet list (bounded to `MAX_PINNED_CLIPS`).
 /// Returns `true` if `text` is now pinned, `false` if unpinned.
-#[allow(dead_code)]
 pub fn toggle_pin(pinned: &mut Vec<String>, text: &str) -> bool {
     if let Some(pos) = pinned.iter().position(|item| item == text) {
         pinned.remove(pos);

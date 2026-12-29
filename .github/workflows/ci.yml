@@ -16,4 +16,5 @@ jobs:
       - run: rustup show
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo check --locked --features composition-probe --example composition_probe
       - run: cargo test --locked

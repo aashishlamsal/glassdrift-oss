@@ -2155,7 +2155,7 @@ impl Ui {
             let status = if rows.is_empty() {
                 "No copied text matches."
             } else {
-                "↑ ↓ Select    Enter Paste    Ctrl+Tab Apps"
+                "↑ ↓ Select    Enter Paste    Ctrl+P Pin"
             };
             self.last_query.replace(raw);
             self.panel.update_rows(rows, status.into(), keep_selection);
@@ -2421,6 +2421,17 @@ impl Ui {
 
     fn pin_selected(&self) {
         self.finish_search();
+        if let Some(text) = self.panel.selected_clipboard_text() {
+            {
+                let mut settings = self.settings.borrow_mut();
+                crate::clipboard::toggle_pin(&mut settings.pinned_clips, &text);
+            }
+            if let Err(error) = self.settings.borrow().save(&self.settings_file) {
+                self.message("Could not save pinned clip", &error.to_string());
+            }
+            self.refresh_rows(true);
+            return;
+        }
         let Some(app) = self.panel.selected() else {
             return;
         };
@@ -6153,6 +6164,8 @@ impl Ui {
             (3, todo_label.as_str(), false),
             (4, notes_label.as_str(), false),
             (5, clear_label.as_str(), false),
+            (6, "Set world clocks…", false),
+            (7, "Set search shortcuts…", false),
         ];
         match self.popup(owner, point, &choices) {
             1 => {
@@ -6232,6 +6245,48 @@ impl Ui {
                 self.clipboard_history.borrow_mut().clear();
                 if crate::clipboard::query(&self.panel.query()).is_some() {
                     self.refresh_rows(false);
+                }
+            }
+            6 => {
+                let current =
+                    crate::ui_tools::format_world_clocks(&self.settings.borrow().world_clocks);
+                if let Some(input) = self.prompt(
+                    owner,
+                    "World Clocks",
+                    "Up to 3 LABEL=Windows Time Zone entries (blank resets defaults)",
+                    &current,
+                ) {
+                    match crate::ui_tools::parse_world_clocks(&input) {
+                        Ok(clocks) => {
+                            self.settings.borrow_mut().world_clocks = clocks;
+                            if let Err(error) = self.settings.borrow().save(&self.settings_file) {
+                                self.message("Could not save settings", &error.to_string());
+                            }
+                            self.render_soon();
+                        }
+                        Err(error) => self.message("Invalid world clocks", &error),
+                    }
+                }
+            }
+            7 => {
+                let current = crate::ui_tools::format_search_shortcuts(
+                    &self.settings.borrow().search_shortcuts,
+                );
+                if let Some(input) = self.prompt(
+                    owner,
+                    "Search Shortcuts",
+                    "Comma-separated key=https://...{query} entries (blank clears all)",
+                    &current,
+                ) {
+                    match crate::ui_tools::parse_search_shortcuts(&input) {
+                        Ok(shortcuts) => {
+                            self.settings.borrow_mut().search_shortcuts = shortcuts;
+                            if let Err(error) = self.settings.borrow().save(&self.settings_file) {
+                                self.message("Could not save settings", &error.to_string());
+                            }
+                        }
+                        Err(error) => self.message("Invalid search shortcuts", &error),
+                    }
                 }
             }
             _ => {}
