@@ -2,10 +2,13 @@ use crate::{
     apps::{App, OpenWindow},
     dock::{Dib, Layout},
     glass::{self, LiveGlass, Material},
+    icons::{self, Icon},
     theme, wide,
     widget_icons::Icon as WidgetIcon,
 };
 use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Instant;
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::*;
@@ -19,6 +22,9 @@ use windows::core::{Result, w};
 pub const QUERY: usize = 101;
 pub const RESULTS: usize = 102;
 pub const DRAG_FRAME: usize = 1;
+/// Posted by the icon thread when Quick Access row icons finish loading.
+pub const ICONS: u32 = WM_APP + 59;
+const MAX_CACHED_ICONS: usize = 256;
 const WIDTH: f32 = 600.0;
 /// Height with results; before anything is typed only the bar shows.
 const HEIGHT: f32 = 418.0;
@@ -108,6 +114,8 @@ impl Row {
     }
 }
 
+type LoadedIcons = Arc<Mutex<Vec<(String, i32, Option<Icon>)>>>;
+
 pub struct Panel {
     pub hwnd: HWND,
     pub edit: HWND,
@@ -116,6 +124,10 @@ pub struct Panel {
     pub open: Cell<bool>,
     pub menu_open: Cell<bool>,
     rows: RefCell<Vec<Row>>,
+    icons: RefCell<HashMap<String, Option<Icon>>>,
+    loaded_icons: LoadedIcons,
+    wanted_icons: RefCell<Option<mpsc::Sender<(String, App, i32)>>>,
+    icon_size: Cell<i32>,
     material: Cell<Material>,
     glass: RefCell<LiveGlass>,
     chrome_buffer: RefCell<Option<Dib>>,
@@ -270,6 +282,10 @@ impl Panel {
                 open: Cell::new(false),
                 menu_open: Cell::new(false),
                 rows: RefCell::new(Vec::new()),
+                icons: RefCell::new(HashMap::new()),
+                loaded_icons: Arc::new(Mutex::new(Vec::new())),
+                wanted_icons: RefCell::new(None),
+                icon_size: Cell::new(icon_size(1.0)),
                 font: RefCell::new(Fonts::new(1.0)),
                 palette: RefCell::new(Palette::new(false)),
                 geometry: Cell::new(Geometry {
@@ -542,6 +558,17 @@ impl Panel {
         if previous.scale != scale {
             self.font.replace(Fonts::new(scale));
         }
+        let next_icon_size = icon_size(scale);
+        let icon_size_changed = self.icon_size.replace(next_icon_size) != next_icon_size;
+        if icon_size_changed {
+            self.icons.borrow_mut().clear();
+            if let Ok(mut loaded) = self.loaded_icons.lock() {
+                loaded.clear();
+            }
+            if self.open.get() {
+                self.request_row_icons();
+            }
+        }
         if self.palette.borrow().contrast != contrast
             || self.palette.borrow().dark != theme::is_dark()
         {
@@ -629,6 +656,7 @@ impl Panel {
                 })
         };
         self.rows.replace(rows);
+        self.request_row_icons();
         if unchanged {
             unsafe {
                 if !keep_selection && SendMessageW(self.list, LB_GETCURSEL, None, None).0 > 0 {
@@ -1199,18 +1227,40 @@ impl Panel {
             }
             bounds.left += (12.0 * scale).round() as i32;
             bounds.right -= (12.0 * scale).round() as i32;
-            let custom_icon = match row {
-                Row::Calculation { .. } => Some(WidgetIcon::Calculator),
-                Row::App { app, .. } if app.name.eq_ignore_ascii_case("calculator") => {
-                    Some(WidgetIcon::Calculator)
+            let size = icon_size(scale);
+            let gap = (9.0 * scale).round() as i32;
+            let top = bounds.top + ((bounds.bottom - bounds.top - size) / 2);
+            match row {
+                Row::Calculation { .. } => {
+                    self::icon(
+                        dc,
+                        WidgetIcon::Calculator,
+                        [bounds.left, top],
+                        size,
+                        palette.accent,
+                    );
+                    bounds.left += size + gap;
                 }
-                _ => None,
-            };
-            if let Some(icon) = custom_icon {
-                let size = (26.0 * scale).round().max(18.0) as i32;
-                let top = bounds.top + ((bounds.bottom - bounds.top - size) / 2);
-                self::icon(dc, icon, [bounds.left, top], size, palette.accent);
-                bounds.left += size + (9.0 * scale).round() as i32;
+                Row::App { app, .. } => {
+                    let loaded = self.icons.borrow();
+                    if let Some(Some(image)) = loaded.get(&app.key()) {
+                        draw_icon(dc, image, [bounds.left, top], size);
+                        bounds.left += size + gap;
+                    } else if app.name.eq_ignore_ascii_case("calculator") {
+                        self::icon(
+                            dc,
+                            WidgetIcon::Calculator,
+                            [bounds.left, top],
+                            size,
+                            palette.accent,
+                        );
+                        bounds.left += size + gap;
+                    } else if app.location().is_some() {
+                        // Reserve the icon slot so titles stay aligned while loading.
+                        bounds.left += size + gap;
+                    }
+                }
+                Row::Window { .. } | Row::Clipboard { .. } => {}
             }
             let category = RECT {
                 left: bounds.right - (114.0 * scale).round() as i32,
@@ -1253,6 +1303,172 @@ impl Panel {
                 text(dc, fonts.body, palette.ink, row.title(), bounds, DT_LEFT);
             }
         }
+    }
+
+    /// Takes icons finished by the background loader thread and repaints results.
+    pub fn take_icons(&self) {
+        let Ok(mut loaded) = self.loaded_icons.lock() else {
+            return;
+        };
+        let current_size = self.icon_size.get();
+        let mut changed = false;
+        let mut cache = self.icons.borrow_mut();
+        for (key, size, icon) in loaded.drain(..) {
+            if size == current_size {
+                let had_some = cache.get(&key).is_some_and(Option::is_some);
+                let has_some = icon.is_some();
+                cache.insert(key, icon);
+                if had_some != has_some || has_some {
+                    changed = true;
+                }
+            }
+        }
+        drop(cache);
+        drop(loaded);
+        if changed && self.open.get() {
+            unsafe {
+                let _ = InvalidateRect(Some(self.list), None, false);
+            }
+        }
+    }
+
+    fn request_row_icons(&self) {
+        let size = icon_size(self.geometry.get().scale);
+        if self.icon_size.replace(size) != size {
+            self.icons.borrow_mut().clear();
+            if let Ok(mut loaded) = self.loaded_icons.lock() {
+                loaded.clear();
+            }
+        }
+        let rows = self.rows.borrow();
+        let mut cache = self.icons.borrow_mut();
+        if cache.len() > MAX_CACHED_ICONS {
+            let active: HashSet<String> = rows
+                .iter()
+                .filter_map(|row| row.app().map(App::key))
+                .collect();
+            cache.retain(|key, _| active.contains(key));
+        }
+        let missing: Vec<(String, App)> = rows
+            .iter()
+            .filter_map(|row| {
+                let app = row.app()?;
+                app.location()?;
+                let key = app.key();
+                if let std::collections::hash_map::Entry::Vacant(entry) = cache.entry(key.clone()) {
+                    entry.insert(None);
+                    Some((key, app.clone()))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        drop(cache);
+        drop(rows);
+        if missing.is_empty() {
+            return;
+        }
+        let mut wanted = self.wanted_icons.borrow_mut();
+        let sender = wanted.get_or_insert_with(|| {
+            let (sender, asked) = mpsc::channel::<(String, App, i32)>();
+            let loaded = self.loaded_icons.clone();
+            let window = self.hwnd.0 as isize;
+            std::thread::spawn(move || {
+                let _apartment = crate::apps::Apartment::enter();
+                let mut next = asked.recv().ok();
+                let mut held = 0;
+                while let Some((key, app, req_size)) = next {
+                    let icon = icons::load(&app, req_size, None).map(|icon| shrunk(icon, req_size));
+                    if let Ok(mut loaded) = loaded.lock() {
+                        loaded.push((key, req_size, icon));
+                    }
+                    held += 1;
+                    next = asked.try_recv().ok();
+                    if next.is_none() || held == 9 {
+                        held = 0;
+                        unsafe {
+                            let window = HWND(window as *mut _);
+                            let _ = PostMessageW(Some(window), ICONS, WPARAM(0), LPARAM(0));
+                        }
+                        next = next.or_else(|| asked.recv().ok());
+                    }
+                }
+            });
+            sender
+        });
+        for (key, app) in missing {
+            let _ = sender.send((key, app, size));
+        }
+    }
+}
+
+fn icon_size(scale: f32) -> i32 {
+    (26.0 * scale).round().max(18.0) as i32
+}
+
+fn shrunk(icon: Icon, size: i32) -> Icon {
+    let side = size.max(1) as usize;
+    if icon.width == side && icon.height == side {
+        return icon;
+    }
+    let mut pixels = vec![0; side * side];
+    crate::dock::blit_smooth(
+        &mut pixels,
+        [size.max(1), size.max(1)],
+        &icon.pixels,
+        [icon.width, icon.height],
+        [0.0, 0.0],
+        size.max(1) as f32,
+    );
+    Icon {
+        width: side,
+        height: side,
+        pixels,
+    }
+}
+
+/// Draws a premultiplied BGRA app/file icon with its top left corner at `[x, y]`.
+fn draw_icon(dc: HDC, icon: &Icon, [x, y]: [i32; 2], size: i32) {
+    if size <= 0 || icon.pixels.is_empty() || icon.width == 0 || icon.height == 0 {
+        return;
+    }
+    let Ok(mut image) = Dib::new(size, size) else {
+        return;
+    };
+    let side = size as usize;
+    if icon.width == side && icon.height == side {
+        image.pixels().copy_from_slice(&icon.pixels);
+    } else {
+        image.pixels().fill(0);
+        crate::dock::blit_smooth(
+            image.pixels(),
+            [size, size],
+            &icon.pixels,
+            [icon.width, icon.height],
+            [0.0, 0.0],
+            size as f32,
+        );
+    }
+    unsafe {
+        let _ = GdiFlush();
+        let _ = AlphaBlend(
+            dc,
+            x,
+            y,
+            size,
+            size,
+            image.dc,
+            0,
+            0,
+            size,
+            size,
+            BLENDFUNCTION {
+                BlendOp: AC_SRC_OVER as u8,
+                SourceConstantAlpha: 255,
+                AlphaFormat: AC_SRC_ALPHA as u8,
+                ..Default::default()
+            },
+        );
     }
 }
 
@@ -1401,6 +1617,36 @@ mod tests {
         _: usize,
     ) -> windows::Win32::Foundation::LRESULT {
         unsafe { windows::Win32::UI::Shell::DefSubclassProc(hwnd, message, wparam, lparam) }
+    }
+
+    #[test]
+    fn icon_size_scales_and_clamps_minimum() {
+        assert_eq!(icon_size(0.5), 18);
+        assert_eq!(icon_size(1.0), 26);
+        assert_eq!(icon_size(1.5), 39);
+        assert_eq!(icon_size(2.0), 52);
+    }
+
+    #[test]
+    fn shrunk_resizes_and_preserves_exact_size() {
+        let exact = Icon {
+            width: 26,
+            height: 26,
+            pixels: vec![0xff00_1122; 26 * 26],
+        };
+        let kept = shrunk(exact, 26);
+        assert_eq!((kept.width, kept.height), (26, 26));
+        assert_eq!(kept.pixels[0], 0xff00_1122);
+
+        let large = Icon {
+            width: 52,
+            height: 52,
+            pixels: vec![0xffaa_bbcc; 52 * 52],
+        };
+        let resized = shrunk(large, 26);
+        assert_eq!((resized.width, resized.height), (26, 26));
+        assert_eq!(resized.pixels.len(), 26 * 26);
+        assert_eq!(resized.pixels[0], 0xffaa_bbcc);
     }
 
     #[test]

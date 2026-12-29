@@ -7657,6 +7657,7 @@ unsafe extern "system" fn panel_proc(
                 }
             }
             UPDATE_ROWS => app.finish_search(),
+            crate::panel::ICONS => app.panel.take_icons(),
             WM_CONTEXTMENU => {
                 if lparam.0 != -1 {
                     app.panel.select_at(point(lparam));
