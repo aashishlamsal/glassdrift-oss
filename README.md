@@ -204,7 +204,7 @@ X, YouTube, Instagram and Facebook take an account and, where the service requir
 
 ### Connecting your accounts
 
-Click a widget, or right-click it and choose **Connect** or **Set account**. Keys are kept in Windows Credential Manager. For anything without a direct connection, GlassDrift reads `%LOCALAPPDATA%\GlassDrift OSS\ai-usage.json`.
+Click a widget, or right-click it and choose **Connect** or **Set account**. Keys are encrypted with Windows DPAPI and kept in `%LOCALAPPDATA%\GlassDrift OSS\credentials.json`. For anything without a direct connection, GlassDrift reads `%LOCALAPPDATA%\GlassDrift OSS\ai-usage.json`.
 
 ### Clipboard
 

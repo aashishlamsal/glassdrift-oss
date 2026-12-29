@@ -9,8 +9,7 @@ pub fn eval(src: &str, comma: bool) -> Option<f64> {
         .replace(',', ".")
         .replace('×', "*")
         .replace('÷', "/")
-        .replace(" of ", "*")
-        .replace(" z ", "*");
+        .replace(" of ", "*");
     if !s.chars().any(|c| c.is_ascii_digit()) && !s.contains("pi") {
         return None;
     }

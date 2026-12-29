@@ -28,6 +28,7 @@ fn empty(view: &WidgetView) -> bool {
 
 fn rows(view: &mut WidgetView, rows: Vec<Metric>) {
     view.usage = Some(Ok(rows));
+    view.is_sample = true;
 }
 
 fn wave(points: usize, rise: f64) -> Vec<f64> {
@@ -43,6 +44,7 @@ fn profile(view: &mut WidgetView, value: &str, detail: &str) {
     if matches!(view.value.as_str(), "" | "Connect account") {
         view.value = value.into();
         view.detail = detail.into();
+        view.is_sample = true;
     }
 }
 
@@ -129,12 +131,30 @@ pub fn fill(view: &mut WidgetView) {
     if no_weather {
         view.weather_display = "24\u{b0}".into();
         view.weather_place = "glassdrift city".into();
+        view.is_sample = true;
     }
+    let no_cpu = view.resources.cpu.is_none();
+    let no_gpu = view.resources.gpu.is_none();
+    let no_mem = view.resources.memory.is_none();
+    let no_bat = view.battery.level.is_none();
+    let no_bright = view.brightness.is_none();
     view.resources.cpu.get_or_insert(18);
     view.resources.gpu.get_or_insert(34);
     view.resources.memory.get_or_insert(57);
     view.battery.level.get_or_insert(83);
     view.brightness.get_or_insert(75);
+    if (no_cpu && matches!(view.kind, Cpu | SystemMonitor))
+        || (no_gpu && view.kind == SystemMonitor)
+        || (no_mem && matches!(view.kind, Ram | SystemMonitor))
+        || (no_bat
+            && matches!(
+                view.kind,
+                Battery | BatteryRing | BatteryCore | BatteryDots | BatteryGauge
+            ))
+        || (no_bright && view.kind == Brightness)
+    {
+        view.is_sample = true;
+    }
     match view.kind {
         DockWeather if no_weather => {
             view.weather_condition = String::new();
@@ -165,6 +185,7 @@ pub fn fill(view: &mut WidgetView) {
         }
         HourlyWeather if empty(view) => {
             view.series = Some(vec![24.0, 25.0, 26.0, 27.0, 26.0, 24.0]);
+            view.is_sample = true;
         }
         SunriseSunset if empty(view) => rows(
             view,
@@ -194,10 +215,12 @@ pub fn fill(view: &mut WidgetView) {
         GitHubActivity | GitHubNotifications => profile(view, "5", "Unread - glassdrift"),
         GitHubOverview if view.social_summary.iter().all(Option::is_none) => {
             view.social_summary = [Some(5), Some(2), Some(137)];
+            view.is_sample = true;
         }
         GitHubContributions if view.calendar.is_none() => {
             view.calendar = Some(calendar());
             view.social_summary = [Some(4), Some(29), Some(12)];
+            view.is_sample = true;
         }
         Gmail if empty(view) => rows(view, vec![row("Gmail", "8", "glassdrift \u{b7} +3 today")]),
         LeetCodeStats if empty(view) => {
@@ -228,10 +251,12 @@ pub fn fill(view: &mut WidgetView) {
         {
             view.value = "Liquid Light".into();
             view.media_artist = "glassdrift".into();
+            view.is_sample = true;
         }
         AudioOutput if view.audio_output_name.is_empty() => {
             view.audio_output_name = "Speakers".into();
             view.audio_output_vol = Some(47);
+            view.is_sample = true;
         }
         Storage if empty(view) => rows(
             view,
@@ -326,20 +351,29 @@ pub fn fill(view: &mut WidgetView) {
         ),
         TopCpu => processes(view, ["11%", "4.8%", "2.3%"]),
         TopRam => processes(view, ["1.8 GB", "640 MB", "275 MB"]),
-        Temperature if view.temperature_c.is_none() => view.temperature_c = Some(49.0),
-        Language if view.lang_code.is_empty() => view.lang_code = "ENG".into(),
+        Temperature if view.temperature_c.is_none() => {
+            view.temperature_c = Some(49.0);
+            view.is_sample = true;
+        }
+        Language if view.lang_code.is_empty() => {
+            view.lang_code = "ENG".into();
+            view.is_sample = true;
+        }
         Todos if view.todos_total == 0 => {
             view.todos_total = 2;
             view.todos_open = 1;
             view.todos_next = "Polish the glass theme".into();
+            view.is_sample = true;
         }
         Notes if view.note_title.is_empty() => {
             view.note_title = "glassdrift ideas".into();
             view.note_body = "Frosted dock, softer shadows, new tiles".into();
+            view.is_sample = true;
         }
         Upcoming if view.value.is_empty() => {
             view.value = "glassdrift sync".into();
             view.detail = "3:30 PM \u{b7} in 40 min".into();
+            view.is_sample = true;
         }
         ScreenTime | DayTimeline if view.screen_hours.iter().all(|&s| s == 0) => {
             view.value = "2h 16m".into();
@@ -348,6 +382,7 @@ pub fn fill(view: &mut WidgetView) {
             view.screen_hours[13] = 1500;
             view.screen_hours[16] = 2400;
             view.screen_hours[17] = 660;
+            view.is_sample = true;
         }
         Calendar if empty(view) => rows(
             view,
@@ -355,7 +390,10 @@ pub fn fill(view: &mut WidgetView) {
         ),
         WhatsApp if empty(view) => rows(view, vec![row("WhatsApp", "2", "glassdrift")]),
         Currency if empty(view) => rows(view, vec![row("USD/EUR", "92.40", "100")]),
-        RecycleBin if view.recycle_items.is_none() => view.recycle_items = Some(1),
+        RecycleBin if view.recycle_items.is_none() => {
+            view.recycle_items = Some(1);
+            view.is_sample = true;
+        }
         _ => {}
     }
 }

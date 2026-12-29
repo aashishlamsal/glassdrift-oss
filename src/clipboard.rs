@@ -14,6 +14,7 @@ use windows::Win32::System::Ole::CF_UNICODETEXT;
 use windows::core::w;
 
 pub const UPDATE_MESSAGE: u32 = 0x031d;
+pub const MAX_PINNED_CLIPS: usize = 10;
 const MAX_BYTES: usize = 512 * 1024;
 
 pub fn query(input: &str) -> Option<&str> {
@@ -22,6 +23,50 @@ pub fn query(input: &str) -> Option<&str> {
     prefix
         .eq_ignore_ascii_case("clips:")
         .then_some(input[6..].trim_start())
+}
+
+/// Merges pinned snippets ahead of rolling clipboard history, deduplicated
+/// and filtered by a case-insensitive substring query.
+pub fn merge_clips(
+    pinned: &[String],
+    history: &std::collections::VecDeque<String>,
+    needle: &str,
+    limit: usize,
+) -> Vec<(bool, String)> {
+    let needle = needle.to_lowercase();
+    let matches = |text: &str| needle.is_empty() || text.to_lowercase().contains(&needle);
+    let mut out = Vec::new();
+    for text in pinned {
+        if matches(text) && !out.iter().any(|(_, existing)| existing == text) {
+            out.push((true, text.clone()));
+            if out.len() >= limit {
+                return out;
+            }
+        }
+    }
+    for text in history {
+        if matches(text) && !out.iter().any(|(_, existing)| existing == text) {
+            out.push((false, text.clone()));
+            if out.len() >= limit {
+                return out;
+            }
+        }
+    }
+    out
+}
+
+/// Toggles `text` in the pinned clipboard snippet list (bounded to `MAX_PINNED_CLIPS`).
+/// Returns `true` if `text` is now pinned, `false` if unpinned.
+#[allow(dead_code)]
+pub fn toggle_pin(pinned: &mut Vec<String>, text: &str) -> bool {
+    if let Some(pos) = pinned.iter().position(|item| item == text) {
+        pinned.remove(pos);
+        false
+    } else {
+        pinned.insert(0, text.to_owned());
+        pinned.truncate(MAX_PINNED_CLIPS);
+        true
+    }
 }
 
 struct ClipboardGuard;
@@ -145,5 +190,25 @@ mod tests {
         assert_eq!(query("ClIpS:  meeting notes"), Some("meeting notes"));
         assert_eq!(query("clips meeting"), None);
         assert_eq!(query("file:clips:"), None);
+    }
+
+    #[test]
+    fn pinned_clips_stay_first_and_bounded() {
+        use super::{merge_clips, toggle_pin};
+        let mut pinned = Vec::new();
+        assert!(toggle_pin(&mut pinned, "snippet A"));
+        assert!(toggle_pin(&mut pinned, "snippet B"));
+        let mut history = std::collections::VecDeque::new();
+        history.push_front("snippet A".into());
+        history.push_front("recent item".into());
+
+        let merged = merge_clips(&pinned, &history, "", 9);
+        assert_eq!(merged.len(), 3);
+        assert_eq!(merged[0], (true, "snippet B".into()));
+        assert_eq!(merged[1], (true, "snippet A".into()));
+        assert_eq!(merged[2], (false, "recent item".into()));
+
+        assert!(!toggle_pin(&mut pinned, "snippet B"));
+        assert_eq!(pinned, vec!["snippet A".to_string()]);
     }
 }

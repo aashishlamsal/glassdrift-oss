@@ -1,4 +1,4 @@
-//! Encrypted per-user credential storage (`%LOCALAPPDATA%\GlassDrift\credentials.json`)
+//! Encrypted per-user credential storage (`%LOCALAPPDATA%\GlassDrift OSS\credentials.json`)
 //! backed by Windows DPAPI (`CryptProtectData` / `CryptUnprotectData`), plus the
 //! service table used by the in-app Connect UI.
 
@@ -64,7 +64,7 @@ pub fn get(names: &[&str]) -> Option<String> {
     map.get(key).filter(|v| is_valid(v)).cloned()
 }
 
-/// Saves or removes (`None`) a credential in `%LOCALAPPDATA%\GlassDrift\credentials.json`.
+/// Saves or removes (`None`) a credential in `%LOCALAPPDATA%\GlassDrift OSS\credentials.json`.
 pub fn set(name: &str, value: Option<&str>) -> Result<(), String> {
     if !is_valid(name) {
         return Err("Invalid credential name.".into());

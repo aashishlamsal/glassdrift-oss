@@ -38,6 +38,7 @@ pub const WALLPAPER: usize = 35;
 pub const AUTO_WIDTH: usize = 36;
 pub const DISPLAY: usize = 37;
 pub const UPDATES: usize = 38;
+pub const TOOLS: usize = 39;
 pub const THEME: usize = 200;
 pub const THEME_END: usize = THEME + APPEARANCES.len() - 1;
 pub const GLASS: usize = 203;
@@ -296,6 +297,7 @@ impl Studio {
                     AUTO_WIDTH,
                     DISPLAY,
                     UPDATES,
+                    TOOLS,
                     CALENDAR,
                 ];
                 ids.extend(WIDGET..=WIDGET_END);
@@ -650,6 +652,7 @@ impl Studio {
                 }
                 AUTO_WIDTH if !gallery => Some([24, 170, 242, 36]),
                 UPDATES if !gallery => Some([24, 214, 242, 36]),
+                TOOLS if !gallery => Some([24, 258, 242, 36]),
                 CALENDAR if gallery => Some([860, 594, 146, 34]),
                 PREVIOUS_PAGE if gallery => Some([397, 594, 90, 34]),
                 NEXT_PAGE if gallery => Some([543, 594, 90, 34]),
@@ -708,6 +711,7 @@ impl Studio {
                             | SEARCH
                             | AUTO_WIDTH
                             | UPDATES
+                            | TOOLS
                             | FIRST_CATEGORY..=LAST_CATEGORY
                     ) {
                         x
@@ -1958,6 +1962,7 @@ fn label(id: usize, v: &View) -> String {
         WALLPAPER => "Photo wallpaper",
         AUTO_WIDTH => "Fit width to apps",
         UPDATES => "Check for updates",
+        TOOLS => "Backup & Shortcuts",
         DISPLAY if v.display == "all" => "Display: All screens",
         THEME..=THEME_END => ["System", "Light", "Dark"][id - THEME],
         GLASS..=GLASS_END => ["Liquid", "Frosted", "Solid"][id - GLASS],

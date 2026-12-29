@@ -895,15 +895,15 @@ fn draw_world_clocks(tile: &mut Content<'_>, view: &WidgetView, rect: [i32; 4], 
         if let Some((h, m)) = view.world_times[0] {
             draw_styled_clock(tile, cx, sq[1] + 27, 19, h, m);
         }
-        tile.detail("KTM", [sq[0] + 4, sq[1] + 49, sq[2] - 4, sq[3] - 4], 9);
+        tile.detail(
+            &view.world_labels[0],
+            [sq[0] + 4, sq[1] + 49, sq[2] - 4, sq[3] - 4],
+            9,
+        );
         return;
     }
     let step = (r - l - 20) / 3;
-    for (i, (city, time)) in ["KTM", "LON", "TYO"]
-        .into_iter()
-        .zip(view.world_times)
-        .enumerate()
-    {
+    for (i, (city, time)) in view.world_labels.iter().zip(view.world_times).enumerate() {
         let cx = l + 10 + i as i32 * step + step / 2;
         if let Some((h, m)) = time {
             draw_styled_clock(tile, cx, t + 28, 21, h, m);

@@ -779,15 +779,7 @@ pub fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
         app.schedule_widgets();
         app.request_weather();
         let shortcut = app.settings.borrow().shortcut;
-        for (id, key) in [(TODO_HOTKEY, b'T'), (NOTES_HOTKEY, b'N')] {
-            // Another program may own the combination; the tiles still work.
-            let _ = RegisterHotKey(
-                Some(app.dock),
-                id,
-                MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
-                u32::from(key),
-            );
-        }
+        app.sync_list_hotkeys();
         if !app.set_hotkey(shortcut) {
             app.message("Shortcut unavailable", &format!("{} is already in use or unavailable. Open the GlassDrift menu and choose a different shortcut.", shortcut.label()));
         }
@@ -1808,12 +1800,23 @@ impl Ui {
     }
 
     fn update_dock_tooltips(&self, dock: &DockWindow) {
-        let names: Vec<_> = self
-            .entries
-            .borrow()
-            .iter()
-            .map(|pin| pin.name.clone())
-            .collect();
+        let names: Vec<_> = {
+            let settings = self.settings.borrow();
+            let widgets = self.widgets.borrow();
+            self.entries
+                .borrow()
+                .iter()
+                .map(|pin| {
+                    if let Some(kind) = Widget::of(pin)
+                        && self.widget_view(&settings, &widgets, kind).is_sample
+                    {
+                        format!("{} \u{b7} Sample", pin.name)
+                    } else {
+                        pin.name.clone()
+                    }
+                })
+                .collect()
+        };
         let shortcut = self.hotkey.get().map(|(shortcut, _)| shortcut.label());
         let layout = dock.layout.get();
         let focus = dock.visual.borrow().focus;
@@ -2140,16 +2143,15 @@ impl Ui {
             return;
         }
         if let Some(query) = crate::clipboard::query(&raw) {
-            let needle = query.to_lowercase();
-            let rows = self
-                .clipboard_history
-                .borrow()
-                .iter()
-                .filter(|text| needle.is_empty() || text.to_lowercase().contains(&needle))
-                .take(9)
-                .cloned()
-                .map(|text| Row::Clipboard { text })
-                .collect::<Vec<_>>();
+            let rows = crate::clipboard::merge_clips(
+                &self.settings.borrow().pinned_clips,
+                &self.clipboard_history.borrow(),
+                query,
+                9,
+            )
+            .into_iter()
+            .map(|(_, text)| Row::Clipboard { text })
+            .collect::<Vec<_>>();
             let status = if rows.is_empty() {
                 "No copied text matches."
             } else {
@@ -2332,7 +2334,14 @@ impl Ui {
             );
         }
         if !files_only && !query.trim().is_empty() {
-            if let Some((engine, url)) = crate::web_search::shortcut(query) {
+            let custom_match = {
+                let settings = self.settings.borrow();
+                crate::web_search::custom_shortcut(query, &settings.search_shortcuts)
+                    .map(|(engine, url)| (engine.to_owned(), url))
+            };
+            if let Some((engine, url)) = custom_match.or_else(|| {
+                crate::web_search::shortcut(query).map(|(engine, url)| (engine.to_owned(), url))
+            }) {
                 rows.insert(
                     0,
                     Row::App {
@@ -3553,12 +3562,18 @@ impl Ui {
                     view.value = weather.display.clone();
                     view.detail = format!("{} · {}", weather.place, weather.condition);
                     view.active = true;
+                    view.is_sample = false;
                 } else if settings.weather_city.is_empty() {
                     view.value = "Set weather city".into();
                 } else {
                     view.value = "Weather unavailable".into();
                     view.detail = settings.weather_city.clone();
                 }
+            }
+            Widget::WorldClocks if !settings.world_clocks.is_empty() => {
+                let (labels, times) = crate::widgets::world_times_for(&settings.world_clocks);
+                view.world_labels = labels;
+                view.world_times = times;
             }
             Widget::Upcoming => {
                 let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
@@ -3618,6 +3633,10 @@ impl Ui {
             }
             studio::UPDATES => {
                 self.open_releases();
+                return;
+            }
+            studio::TOOLS => {
+                self.tools_menu(cursor());
                 return;
             }
             studio::EDIT_DOCK => {
@@ -6029,6 +6048,194 @@ impl Ui {
         self.hotkey.set(Some((shortcut, id)));
         self.update_tooltips();
         true
+    }
+
+    fn sync_list_hotkeys(&self) {
+        let (todo_mode, notes_mode) = {
+            let settings = self.settings.borrow();
+            (settings.todo_hotkey, settings.notes_hotkey)
+        };
+        for (id, mode, key) in [
+            (TODO_HOTKEY, todo_mode, b'T'),
+            (NOTES_HOTKEY, notes_mode, b'N'),
+        ] {
+            unsafe {
+                let _ = UnregisterHotKey(Some(self.dock), id);
+                let modifiers = match mode {
+                    crate::settings::HotkeyMode::CtrlAlt => MOD_CONTROL | MOD_ALT,
+                    crate::settings::HotkeyMode::CtrlShift => MOD_CONTROL | MOD_SHIFT,
+                    crate::settings::HotkeyMode::Disabled => continue,
+                };
+                // Another program may own the combination; the tiles still work.
+                let _ = RegisterHotKey(
+                    Some(self.dock),
+                    id,
+                    modifiers | MOD_NOREPEAT,
+                    u32::from(key),
+                );
+            }
+        }
+    }
+
+    fn pick_settings_file(&self, owner: HWND, save: bool) -> Option<PathBuf> {
+        use windows::Win32::Foundation::ERROR_CANCELLED;
+        use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+        use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+        use windows::Win32::UI::Shell::{
+            FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT, FileOpenDialog,
+            FileSaveDialog, IFileOpenDialog, IFileSaveDialog, SIGDN_FILESYSPATH,
+        };
+        unsafe {
+            let filters = [COMDLG_FILTERSPEC {
+                pszName: w!("GlassDrift settings (*.json)"),
+                pszSpec: w!("*.json"),
+            }];
+            let item = if save {
+                let dialog: IFileSaveDialog =
+                    CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+                let _ = dialog.SetTitle(w!("Export GlassDrift settings"));
+                let _ = dialog.SetOptions(
+                    dialog.GetOptions().unwrap_or_default()
+                        | FOS_FORCEFILESYSTEM
+                        | FOS_OVERWRITEPROMPT,
+                );
+                let _ = dialog.SetFileTypes(&filters);
+                let _ = dialog.SetDefaultExtension(w!("json"));
+                let _ = dialog.SetFileName(w!("glassdrift-settings.json"));
+                if let Err(err) = dialog.Show(Some(owner)) {
+                    let _ = err.code() == ERROR_CANCELLED.to_hresult();
+                    return None;
+                }
+                dialog.GetResult().ok()?
+            } else {
+                let dialog: IFileOpenDialog =
+                    CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+                let _ = dialog.SetTitle(w!("Import GlassDrift settings"));
+                let _ = dialog.SetOptions(
+                    dialog.GetOptions().unwrap_or_default()
+                        | FOS_FORCEFILESYSTEM
+                        | FOS_FILEMUSTEXIST,
+                );
+                let _ = dialog.SetFileTypes(&filters);
+                if let Err(err) = dialog.Show(Some(owner)) {
+                    let _ = err.code() == ERROR_CANCELLED.to_hresult();
+                    return None;
+                }
+                dialog.GetResult().ok()?
+            };
+            let path = apps::shell_string(item.GetDisplayName(SIGDN_FILESYSPATH).ok()?);
+            (!path.is_empty()).then(|| PathBuf::from(path))
+        }
+    }
+
+    fn tools_menu(&self, point: POINT) {
+        let owner = if unsafe { IsWindowVisible(self.studio.hwnd).as_bool() } {
+            self.studio.hwnd
+        } else {
+            self.active_dock().hwnd
+        };
+        let (todo_label, notes_label, clip_count) = {
+            let settings = self.settings.borrow();
+            (
+                format!("To-do hotkey: {}", settings.todo_hotkey.label('T')),
+                format!("Notes hotkey: {}", settings.notes_hotkey.label('N')),
+                self.clipboard_history.borrow().len(),
+            )
+        };
+        let clear_label = if clip_count > 0 {
+            format!("Clear clipboard history ({clip_count})")
+        } else {
+            "Clear clipboard history".into()
+        };
+        let choices = [
+            (1, "Export settings…", false),
+            (2, "Import settings…", false),
+            (3, todo_label.as_str(), false),
+            (4, notes_label.as_str(), false),
+            (5, clear_label.as_str(), false),
+        ];
+        match self.popup(owner, point, &choices) {
+            1 => {
+                if let Some(path) = self.pick_settings_file(owner, true) {
+                    if let Err(error) = self.settings.borrow().export_to(&path) {
+                        self.message("Could not export settings", &error.to_string());
+                    } else {
+                        self.message(
+                            "Settings exported",
+                            &format!(
+                                "Saved preferences (without API keys) to {}.",
+                                path.display()
+                            ),
+                        );
+                    }
+                }
+            }
+            2 => {
+                if let Some(path) = self.pick_settings_file(owner, false) {
+                    match Settings::import_from(&path) {
+                        Ok(imported) => {
+                            let shortcut = imported.shortcut;
+                            if let Err(error) = imported.save(&self.settings_file) {
+                                self.message(
+                                    "Could not save imported settings",
+                                    &error.to_string(),
+                                );
+                                return;
+                            }
+                            *self.settings.borrow_mut() = imported;
+                            self.sync_taskbar();
+                            self.sync_list_hotkeys();
+                            let _ = self.set_hotkey(shortcut);
+                            {
+                                let settings = self.settings.borrow();
+                                theme::set_accent(&settings.accent);
+                                theme::configure(settings.appearance, settings.glass_finish);
+                                theme::set_high_contrast(
+                                    self.system_contrast.get() || settings.high_contrast,
+                                );
+                            }
+                            self.changed_pins();
+                            self.update_studio();
+                            self.update_tooltips();
+                            self.render_soon();
+                        }
+                        Err(error) => {
+                            self.message(
+                                "Invalid settings file",
+                                &format!("Could not import {}: {error}", path.display()),
+                            );
+                        }
+                    }
+                }
+            }
+            3 => {
+                {
+                    let mut settings = self.settings.borrow_mut();
+                    settings.todo_hotkey = settings.todo_hotkey.next();
+                }
+                self.sync_list_hotkeys();
+                if let Err(error) = self.settings.borrow().save(&self.settings_file) {
+                    self.message("Could not save settings", &error.to_string());
+                }
+            }
+            4 => {
+                {
+                    let mut settings = self.settings.borrow_mut();
+                    settings.notes_hotkey = settings.notes_hotkey.next();
+                }
+                self.sync_list_hotkeys();
+                if let Err(error) = self.settings.borrow().save(&self.settings_file) {
+                    self.message("Could not save settings", &error.to_string());
+                }
+            }
+            5 => {
+                self.clipboard_history.borrow_mut().clear();
+                if crate::clipboard::query(&self.panel.query()).is_some() {
+                    self.refresh_rows(false);
+                }
+            }
+            _ => {}
+        }
     }
 
     fn popup(&self, owner: HWND, point: POINT, entries: &[(usize, &str, bool)]) -> usize {

@@ -1202,11 +1202,7 @@ fn render_wide_or_medium(tile: &mut Content<'_>, view: &WidgetView, rect: [i32; 
         }
         WorldClocks => {
             let step = (w - 20) / 3;
-            for (i, (city, time)) in ["KTM", "LON", "TYO"]
-                .into_iter()
-                .zip(view.world_times)
-                .enumerate()
-            {
+            for (i, (city, time)) in view.world_labels.iter().zip(view.world_times).enumerate() {
                 let x = l + 10 + i as i32 * step + step / 2;
                 if let Some((hour, minute)) = time {
                     tile.clock(x, t + 29, 21, hour, minute);
@@ -1412,7 +1408,7 @@ fn render_compact(tile: &mut Content<'_>, view: &WidgetView, rect: [i32; 4]) {
             if let Some((hour, minute)) = view.world_times[0] {
                 tile.clock(cx, t + 28, 20, hour, minute);
             }
-            tile.detail("KTM", [l + 4, t + 52, r - 4, b - 4], 10);
+            tile.detail(&view.world_labels[0], [l + 4, t + 52, r - 4, b - 4], 10);
         }
         WeekStrip => {
             for i in 0..7 {

@@ -48,37 +48,47 @@ fn week_days(today: SYSTEMTIME) -> [u8; 7] {
     })
 }
 
+pub const DEFAULT_WORLD_CLOCKS: [(&str, &str); 3] = [
+    ("KTM", "Nepal Standard Time"),
+    ("LON", "GMT Standard Time"),
+    ("TYO", "Tokyo Standard Time"),
+];
+
+pub fn default_world_labels() -> [String; 3] {
+    [
+        DEFAULT_WORLD_CLOCKS[0].0.into(),
+        DEFAULT_WORLD_CLOCKS[1].0.into(),
+        DEFAULT_WORLD_CLOCKS[2].0.into(),
+    ]
+}
+
+fn resolve_timezone(key_name: &str) -> Option<DYNAMIC_TIME_ZONE_INFORMATION> {
+    for index in 0.. {
+        let mut zone = DYNAMIC_TIME_ZONE_INFORMATION::default();
+        if unsafe { EnumDynamicTimeZoneInformation(index, &mut zone) } != 0 {
+            break;
+        }
+        let key = zone
+            .TimeZoneKeyName
+            .split(|&unit| unit == 0)
+            .next()
+            .unwrap_or_default();
+        if key_name.encode_utf16().eq(key.iter().copied()) {
+            return Some(zone);
+        }
+    }
+    None
+}
+
 fn world_times() -> [Option<(u8, u8)>; 3] {
     static ZONES: std::sync::OnceLock<[Option<DYNAMIC_TIME_ZONE_INFORMATION>; 3]> =
         std::sync::OnceLock::new();
     let zones = ZONES.get_or_init(|| {
-        let keys = [
-            "Nepal Standard Time",
-            "GMT Standard Time",
-            "Tokyo Standard Time",
-        ];
-        let mut zones = [None; 3];
-        for index in 0.. {
-            let mut zone = DYNAMIC_TIME_ZONE_INFORMATION::default();
-            if unsafe { EnumDynamicTimeZoneInformation(index, &mut zone) } != 0 {
-                break;
-            }
-            let key = zone
-                .TimeZoneKeyName
-                .split(|&unit| unit == 0)
-                .next()
-                .unwrap_or_default();
-            if let Some(index) = keys
-                .iter()
-                .position(|name| name.encode_utf16().eq(key.iter().copied()))
-            {
-                zones[index] = Some(zone);
-                if zones.iter().all(Option::is_some) {
-                    break;
-                }
-            }
-        }
-        zones
+        [
+            resolve_timezone(DEFAULT_WORLD_CLOCKS[0].1),
+            resolve_timezone(DEFAULT_WORLD_CLOCKS[1].1),
+            resolve_timezone(DEFAULT_WORLD_CLOCKS[2].1),
+        ]
     });
     let utc = unsafe { GetSystemTime() };
     zones.each_ref().map(|zone| {
@@ -87,6 +97,33 @@ fn world_times() -> [Option<(u8, u8)>; 3] {
             .ok()?;
         Some((local.wHour as u8, local.wMinute as u8))
     })
+}
+
+/// Computes local times and display labels for up to 3 custom world clocks,
+/// falling back to the default KTM / LON / TYO list for unspecified slots.
+pub fn world_times_for(
+    custom: &[crate::settings::WorldClock],
+) -> ([String; 3], [Option<(u8, u8)>; 3]) {
+    if custom.is_empty() {
+        return (default_world_labels(), world_times());
+    }
+    let mut labels = default_world_labels();
+    let utc = unsafe { GetSystemTime() };
+    let mut times = [None; 3];
+    for (i, slot) in times.iter_mut().enumerate() {
+        let (label, tz_key) = custom
+            .get(i)
+            .map(|c| (c.label.as_str(), c.timezone.as_str()))
+            .unwrap_or(DEFAULT_WORLD_CLOCKS[i]);
+        labels[i] = label.trim().to_string();
+        if let Some(zone) = resolve_timezone(tz_key.trim()) {
+            let mut local = SYSTEMTIME::default();
+            if unsafe { SystemTimeToTzSpecificLocalTimeEx(Some(&zone), &utc, &mut local) }.is_ok() {
+                *slot = Some((local.wHour as u8, local.wMinute as u8));
+            }
+        }
+    }
+    (labels, times)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -305,6 +342,8 @@ pub struct WidgetView {
     pub second: u8,
     pub week_days: [u8; 7],
     pub world_times: [Option<(u8, u8)>; 3],
+    pub world_labels: [String; 3],
+    pub is_sample: bool,
     pub resources: crate::local_metrics::ResourceUsage,
     pub battery: Battery,
     pub toggles: crate::widget_data::system::QuickTogglesState,
@@ -1484,6 +1523,8 @@ impl Widgets {
             } else {
                 [None; 3]
             },
+            world_labels: default_world_labels(),
+            is_sample: false,
             resources: self.metrics.resources,
             battery: self.local.battery,
             toggles: self.local.probe.quick_toggles,
